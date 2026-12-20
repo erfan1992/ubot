@@ -1,8 +1,8 @@
-name: Nobitex UT Bot Scanner
+name: Nobitex UT Bot 10
 
 on:
   schedule:
-    - cron: '0 * * * *'   # هر یک ساعت (UTC)
+    - cron: '0 * * * *'
   workflow_dispatch:
 
 jobs:
