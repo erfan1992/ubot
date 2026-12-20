@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-پایش کل بازار نوبیتکس با استراتژی UT Bot Alerts
-پارامترها طبق تنظیمات: Key=4, ATR=10, تایم‌فریم روزانه, Heikin Ashi خاموش
+پایش ۱۰ ارز برتر نوبیتکس با استراتژی UT Bot Alerts
+Key=4, ATR=10, تایم‌فریم روزانه, Heikin Ashi خاموش
 """
 
 import os
@@ -14,23 +14,25 @@ from datetime import datetime
 
 # ==================== تنظیمات ====================
 NOBITEX_BASE = "https://apiv2.nobitex.ir"
-TELEGRAM_TOKEN = "توکن_ربات_تلگرام_خودت_را_اینجا_بگذار"
-TELEGRAM_CHAT_ID = "چت_آیدی_خودت_را_اینجا_بگذار"
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "توکن_خودت")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "چت_آیدی_خودت")
 
-A_PARAM = 4.0          # Key Value طبق عکس
-C_PARAM = 10           # ATR Period طبق عکس
-RESOLUTION = "D"       # تایم‌فریم روزانه
-LIMIT = 300            # تعداد کندل
+# ۱۰ ارز برتر نوبیتکس (اگر یکی نبود، حذفش کن)
+TOP_SYMBOLS = [
+    "BTCIRT", "ETHIRT", "BNBIRT", "SOLIRT", "XRPIRT",
+    "ADAIRT", "DOGEIRT", "TRXIRT", "DOTIRT", "AVAXIRT",
+]
+
+A_PARAM = 4.0
+C_PARAM = 10
+RESOLUTION = "D"
+LIMIT = 300
 STATE_FILE = "last_signals.json"
-
-# فیلتر حجم: فقط بازارهایی که حجم ۲۴ ساعته‌شان (به تومان/ریال) از این مقدار بیشتر است
-MIN_QUOTE_VOLUME = 1_000_000_000   # ۱ میلیارد ریال (تقریباً ۱۰۰ میلیون تومان) — قابل تغییر
-
-SLEEP_BETWEEN = 0.3    # ثانیه بین هر بازار
-SLEEP_BETWEEN_ROUNDS = 3600  # ثانیه بین هر دور کامل
+SLEEP_BETWEEN = 0.3
+SLEEP_BETWEEN_ROUNDS = 3600
 
 
-# ==================== ابزارها ====================
+# ==================== state ====================
 def load_state():
     if os.path.exists(STATE_FILE):
         try:
@@ -46,6 +48,7 @@ def save_state(state):
         json.dump(state, f, ensure_ascii=False, indent=2)
 
 
+# ==================== telegram ====================
 def send_telegram(text):
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
     payload = {"chat_id": TELEGRAM_CHAT_ID, "text": text, "parse_mode": "HTML"}
@@ -55,65 +58,15 @@ def send_telegram(text):
         if not res.get("ok"):
             print(f"[Telegram ERROR] {res}")
         else:
-            print("[Telegram] پیام ارسال شد")
+            print("[Telegram] ارسال شد")
     except Exception as e:
         print(f"[Telegram EXCEPTION] {e}")
 
 
-# ==================== دریافت بازارها ====================
-def get_all_markets():
-    """
-    لیست همه بازارهای نوبیتکس را برمی‌گرداند.
-    از endpoint /market/stats استفاده می‌کنیم که آمار ۲۴ ساعته هر بازار را دارد.
-    """
-    url = f"{NOBITEX_BASE}/market/stats"
-    try:
-        r = requests.get(url, timeout=15)
-        r.raise_for_status()
-        data = r.json()
-    except Exception as e:
-        print(f"[Market stats ERROR] {e}")
-        return []
-
-    markets = []
-
-    # ساختار پاسخ ممکن است شامل کلیدهای مختلف باشد
-    stats = data.get("stats") or data.get("result") or data
-    if not isinstance(stats, dict):
-        print("[Market stats] ساختار نامعتبر:", type(stats))
-        return []
-
-    for key, val in stats.items():
-        if not isinstance(val, dict):
-            continue
-        # کلید معمولاً مثل "btc-irt" یا "BTCIRT" است
-        sym = key.upper().replace("-", "")
-        try:
-            latest = float(val.get("latest", 0) or 0)
-            volume = float(val.get("volume", 0) or 0)
-            # حجم به ارز پایه است؛ برای IRT تقریباً معادل تومان/ریال
-            quote_vol = latest * volume
-            if quote_vol >= MIN_QUOTE_VOLUME:
-                markets.append(sym)
-        except (ValueError, TypeError):
-            continue
-
-    # حذف تکراری‌ها
-    markets = sorted(set(markets))
-    return markets
-
-
-# ==================== دریافت کندل ====================
+# ==================== OHLC ====================
 def fetch_ohlc(symbol, resolution="D", limit=300):
-    """
-    دریافت کندل از نوبیتکس.
-    resolution: "D" روزانه، "60" یک‌ساعته، "240" چهارساعته
-    """
     to_ts = int(time.time())
-    if resolution == "D":
-        step = 86400
-    else:
-        step = int(resolution) * 60
+    step = 86400 if resolution == "D" else int(resolution) * 60
     from_ts = to_ts - step * limit
 
     url = f"{NOBITEX_BASE}/market/udf/history"
@@ -128,10 +81,11 @@ def fetch_ohlc(symbol, resolution="D", limit=300):
         r.raise_for_status()
         data = r.json()
     except Exception as e:
-        print(f"[{symbol}] خطای دریافت کندل: {e}")
+        print(f"[{symbol}] خطا دریافت کندل: {e}")
         return None
 
     if data.get("s") != "ok":
+        print(f"[{symbol}] پاسخ نامعتبر: {data}")
         return None
 
     try:
@@ -144,14 +98,13 @@ def fetch_ohlc(symbol, resolution="D", limit=300):
             "volume": data["v"],
         })
         df.set_index("timestamp", inplace=True)
-        df = df.astype(float)
-        return df
+        return df.astype(float)
     except Exception as e:
-        print(f"[{symbol}] خطای ساخت دیتافریم: {e}")
+        print(f"[{symbol}] خطا ساخت دیتافریم: {e}")
         return None
 
 
-# ==================== منطق UT Bot ====================
+# ==================== UT Bot ====================
 def ut_bot_signals(df, a=4.0, c=10):
     high = df["high"].values
     low = df["low"].values
@@ -161,7 +114,6 @@ def ut_bot_signals(df, a=4.0, c=10):
     if n < c + 2:
         return None
 
-    # ATR با هموارسازی Wilder
     tr = np.maximum(high[1:] - low[1:],
                     np.maximum(np.abs(high[1:] - close[:-1]),
                                np.abs(low[1:] - close[:-1])))
@@ -206,24 +158,21 @@ def ut_bot_signals(df, a=4.0, c=10):
         sell[i] = (src[i] < trailing[i]) and below
 
     df = df.copy()
-    df["trailing"] = trailing
-    df["pos"] = pos
     df["buy"] = buy
     df["sell"] = sell
     return df
 
 
-# ==================== حلقه اصلی ====================
+# ==================== main ====================
 def main():
     state = load_state()
-    print("شروع پایش کل بازار نوبیتکس...")
+    print("شروع پایش ۱۰ ارز برتر نوبیتکس...")
     print(f"پارامترها: Key={A_PARAM}, ATR={C_PARAM}, تایم‌فریم={RESOLUTION}")
 
     while True:
-        markets = get_all_markets()
-        print(f"\n[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] تعداد بازارهای واجد شرایط: {len(markets)}")
+        print(f"\n[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] شروع دور جدید")
 
-        for sym in markets:
+        for sym in TOP_SYMBOLS:
             try:
                 df = fetch_ohlc(sym, RESOLUTION, LIMIT)
                 if df is None or len(df) < C_PARAM + 2:
@@ -233,7 +182,6 @@ def main():
                 if res is None:
                     continue
 
-                # آخرین کندل بسته‌شده = iloc[-2]
                 last = res.iloc[-2]
                 stime = str(last.name)
                 price = last["close"]
@@ -244,8 +192,8 @@ def main():
                         f"نماد: {sym}\n"
                         f"تایم‌فریم: روزانه\n"
                         f"قیمت: {price:.4f}\n"
-                        f"زمان کندل: {stime}\n"
-                        f"پارامتر: Key={A_PARAM}, ATR={C_PARAM}"
+                        f"زمان: {stime}\n"
+                        f"Key={A_PARAM}, ATR={C_PARAM}"
                     )
                     state[sym] = f"{stime}_buy"
 
@@ -255,8 +203,8 @@ def main():
                         f"نماد: {sym}\n"
                         f"تایم‌فریم: روزانه\n"
                         f"قیمت: {price:.4f}\n"
-                        f"زمان کندل: {stime}\n"
-                        f"پارامتر: Key={A_PARAM}, ATR={C_PARAM}"
+                        f"زمان: {stime}\n"
+                        f"Key={A_PARAM}, ATR={C_PARAM}"
                     )
                     state[sym] = f"{stime}_sell"
 
