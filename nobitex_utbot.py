@@ -2,6 +2,7 @@
 """
 پایش ۱۰ ارز برتر نوبیتکس با استراتژی UT Bot Alerts
 Key=4, ATR=10, تایم‌فریم روزانه, Heikin Ashi خاموش
+نسخه مخصوص GitHub Actions: یک دور اجرا می‌شود و خارج می‌شود.
 """
 
 import os
@@ -29,7 +30,6 @@ RESOLUTION = "D"
 LIMIT = 300
 STATE_FILE = "last_signals.json"
 SLEEP_BETWEEN = 0.3
-SLEEP_BETWEEN_ROUNDS = 3600
 
 
 # ==================== state ====================
@@ -168,54 +168,51 @@ def main():
     state = load_state()
     print("شروع پایش ۱۰ ارز برتر نوبیتکس...")
     print(f"پارامترها: Key={A_PARAM}, ATR={C_PARAM}, تایم‌فریم={RESOLUTION}")
+    print(f"زمان اجرا: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
 
-    while True:
-        print(f"\n[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] شروع دور جدید")
+    for sym in TOP_SYMBOLS:
+        try:
+            df = fetch_ohlc(sym, RESOLUTION, LIMIT)
+            if df is None or len(df) < C_PARAM + 2:
+                continue
 
-        for sym in TOP_SYMBOLS:
-            try:
-                df = fetch_ohlc(sym, RESOLUTION, LIMIT)
-                if df is None or len(df) < C_PARAM + 2:
-                    continue
+            res = ut_bot_signals(df, A_PARAM, C_PARAM)
+            if res is None:
+                continue
 
-                res = ut_bot_signals(df, A_PARAM, C_PARAM)
-                if res is None:
-                    continue
+            last = res.iloc[-2]
+            stime = str(last.name)
+            price = last["close"]
 
-                last = res.iloc[-2]
-                stime = str(last.name)
-                price = last["close"]
+            if last["buy"] and state.get(sym) != f"{stime}_buy":
+                send_telegram(
+                    f"🟢 <b>سیگنال خرید</b>\n"
+                    f"نماد: {sym}\n"
+                    f"تایم‌فریم: روزانه\n"
+                    f"قیمت: {price:.4f}\n"
+                    f"زمان: {stime}\n"
+                    f"Key={A_PARAM}, ATR={C_PARAM}"
+                )
+                state[sym] = f"{stime}_buy"
 
-                if last["buy"] and state.get(sym) != f"{stime}_buy":
-                    send_telegram(
-                        f"🟢 <b>سیگنال خرید</b>\n"
-                        f"نماد: {sym}\n"
-                        f"تایم‌فریم: روزانه\n"
-                        f"قیمت: {price:.4f}\n"
-                        f"زمان: {stime}\n"
-                        f"Key={A_PARAM}, ATR={C_PARAM}"
-                    )
-                    state[sym] = f"{stime}_buy"
+            elif last["sell"] and state.get(sym) != f"{stime}_sell":
+                send_telegram(
+                    f"🔴 <b>سیگنال فروش</b>\n"
+                    f"نماد: {sym}\n"
+                    f"تایم‌فریم: روزانه\n"
+                    f"قیمت: {price:.4f}\n"
+                    f"زمان: {stime}\n"
+                    f"Key={A_PARAM}, ATR={C_PARAM}"
+                )
+                state[sym] = f"{stime}_sell"
 
-                elif last["sell"] and state.get(sym) != f"{stime}_sell":
-                    send_telegram(
-                        f"🔴 <b>سیگنال فروش</b>\n"
-                        f"نماد: {sym}\n"
-                        f"تایم‌فریم: روزانه\n"
-                        f"قیمت: {price:.4f}\n"
-                        f"زمان: {stime}\n"
-                        f"Key={A_PARAM}, ATR={C_PARAM}"
-                    )
-                    state[sym] = f"{stime}_sell"
+            time.sleep(SLEEP_BETWEEN)
 
-                time.sleep(SLEEP_BETWEEN)
+        except Exception as e:
+            print(f"[{sym}] خطا: {e}")
 
-            except Exception as e:
-                print(f"[{sym}] خطا: {e}")
-
-        save_state(state)
-        print(f"دور کامل شد. خواب {SLEEP_BETWEEN_ROUNDS} ثانیه...")
-        time.sleep(SLEEP_BETWEEN_ROUNDS)
+    save_state(state)
+    print("دور کامل شد.")
 
 
 if __name__ == "__main__":
