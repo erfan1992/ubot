@@ -24,6 +24,7 @@ jobs:
         run: pip install requests pandas numpy
 
       - name: Run bot
+        timeout-minutes: 10
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
