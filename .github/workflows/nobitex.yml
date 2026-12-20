@@ -1,0 +1,41 @@
+name: Nobitex UT Bot Scanner
+
+on:
+  schedule:
+    - cron: '0 * * * *'   # هر یک ساعت (UTC)
+  workflow_dispatch:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deps
+        run: pip install requests pandas numpy
+
+      - name: Run bot
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python nobitex_utbot.py
+
+      - name: Keep repo alive
+        run: date -u > .last_run
+
+      - name: Commit state
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add last_signals.json .last_run || true
+          git commit -m "update state" || echo "no changes"
+          git push || true
